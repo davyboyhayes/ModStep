@@ -1,7 +1,7 @@
-import { DEFAULT_PERIOD, noteName, playbackRate } from "./audio";
+import { DEFAULT_PERIOD, fineTuneRatio, noteName, playbackRate } from "./audio";
 import { PROTRACKER_PERIODS } from "./mod";
 import { pitchAt, samplePitchInvalid, samplePitchOffsets, type Pattern } from "./song";
-import { adjustedBasePeriod, pitchName, pitchPeriod } from "./pitch";
+import { adjustedBasePeriod, pitchName, pitchPeriod, pitchRate } from "./pitch";
 import { baseForSampleNotes } from "./pitch-fix";
 
 export interface Sample {
@@ -18,6 +18,7 @@ export interface ImportedSample {
   source: AudioBuffer;
   period: number;
   playbackOffset?: number;
+  fineTune?: number;
 }
 
 export interface ViewState {
@@ -58,6 +59,7 @@ export function render(root: HTMLElement, state: ViewState, size: { bytes: numbe
     : null;
   const focusedNote = active instanceof HTMLSelectElement && root.contains(active) ? active.dataset.sampleNote : undefined;
   const focusedOffset = active instanceof HTMLSelectElement && root.contains(active) ? active.dataset.sampleOffset : undefined;
+  const focusedFineTune = active instanceof HTMLInputElement && root.contains(active) ? active.dataset.sampleFineTune : undefined;
   const focusedPitch = active instanceof HTMLSelectElement && root.contains(active) && active.id === "pitch-offset";
   const focusedAudition = active instanceof HTMLButtonElement && root.contains(active) && active.dataset.audition
     ? { id: active.dataset.sampleId, mode: active.dataset.audition } : null;
@@ -153,7 +155,10 @@ export function render(root: HTMLElement, state: ViewState, size: { bytes: numbe
             <input id="files" type="file" accept="audio/*,.wav,.aif,.aiff,.mp3,.ogg,.flac,.m4a" multiple hidden />
             ${samples.length ? `<ol class="sample-list">${samples.map((sample, index) => {
               const offsets = samplePitchOffsets(sample, patterns, index);
-              return `<li class="sample"><span class="sample-index">${index + 1}</span><div class="sample-info"><div class="sample-name" title="${escape(sample.name)}">${escape(sample.name)}</div><div class="sample-detail">~${(Math.max(1, Math.round(sample.source.duration * playbackRate(sample.period))) / 1024).toFixed(1)} KB · mono 8-bit</div></div><button type="button" class="icon-button" data-remove="${escape(sample.id)}" aria-label="Remove ${escape(sample.name)}" title="Remove sample">×</button><div class="sample-settings">
+              const duration = sample.source.duration * playbackRate(sample.period) / fineTuneRatio(sample.fineTune ?? 0) / pitchRate(sample.period, sample.playbackOffset ?? 0);
+              return `<li class="sample"><span class="sample-index">${index + 1}</span><div class="sample-info"><div class="sample-name" title="${escape(sample.name)}">${escape(sample.name)}</div><div class="sample-detail">~${(Math.max(1, Math.round(sample.source.duration * playbackRate(sample.period) / fineTuneRatio(sample.fineTune ?? 0))) / 1024).toFixed(1)} KB · mono 8-bit</div></div><button type="button" class="icon-button" data-remove="${escape(sample.id)}" aria-label="Remove ${escape(sample.name)}" title="Remove sample">×</button><div class="sample-settings">
+              <label class="sample-note">Fine tune · cents<input type="number" min="-1200" max="1200" step="1" value="${sample.fineTune ?? 0}" data-sample-fine-tune="${escape(sample.id)}" aria-label="Fine tune ${escape(sample.name)} in cents" aria-describedby="note-help" /></label>
+              <p class="sample-detail">Full sample: ~${duration.toFixed(2)} s${Number.isInteger(state.tempo) && state.tempo >= 32 && state.tempo <= 255 ? ` · ~${(duration * state.tempo / 15).toFixed(2)} steps at ${state.tempo} BPM` : ""} (without cell adjustment)</p>
               <label class="sample-note">Playback offset<select data-sample-offset="${escape(sample.id)}" aria-label="Playback offset for ${escape(sample.name)}">${Array.from({ length: 25 }, (_, i) => i - 12).map(value => `<option value="${value}" ${(sample.playbackOffset ?? 0) === value ? "selected" : ""}>${value > 0 ? "+" : ""}${value} semitones</option>`).join("")}</select></label>
               <label class="sample-note">Sample note<select data-sample-note="${escape(sample.id)}" aria-label="Sample note for ${escape(sample.name)}" aria-describedby="note-help" ${invalidSamples[index] ? 'aria-invalid="true"' : ""}>${PROTRACKER_PERIODS.map((period) => `<option value="${period}" ${sample.period === period ? "selected" : ""}>${noteName(period)} · ${Math.round(playbackRate(period)).toLocaleString("en-US")} Hz${offsets.some(offset => pitchPeriod(period, offset) === null) ? " (OUT OF RANGE)" : period === DEFAULT_PERIOD ? " (default)" : ""}</option>`).join("")}</select></label>${invalidSamples[index] ? `<p class="pitch-warning">Change the sample note or pitch offsets to fit C-1 to B-3 before saving.</p>` : ""}</div><div class="audition-controls">${(["original", "resampled"] as const).map(mode => {
               const active = state.audition?.id === sample.id && state.audition.mode === mode;
@@ -162,7 +167,7 @@ export function render(root: HTMLElement, state: ViewState, size: { bytes: numbe
               return `<button type="button" class="button audition-button" data-audition="${mode}" data-sample-id="${escape(sample.id)}" aria-label="${action} ${label.toLowerCase()} ${escape(sample.name)}">${action} ${label}</button>`;
             }).join("")}</div></li>`;
             }).join("")}</ol>` : `<div class="empty">No samples yet.<br>Import one or more audio files to begin.</div>`}
-            <p class="subtle bank-note" id="note-help">The sample note controls storage quality. Playback offset shifts every trigger for this sample, in addition to each cell’s adjustment.</p>
+            <p class="subtle bank-note" id="note-help">Fine tune changes pitch and duration, from -1200 to +1200 cents. The sample note controls storage quality; playback offset and cell adjustments shift pitch in semitones.</p>
           </aside>
           <section class="score" aria-labelledby="score-title">
             <div class="arrangement">
@@ -208,6 +213,9 @@ export function render(root: HTMLElement, state: ViewState, size: { bytes: numbe
     }
   } else if (focusedPitch) {
     root.querySelector<HTMLSelectElement>("#pitch-offset")?.focus({ preventScroll: true });
+  } else if (focusedFineTune !== undefined) {
+    Array.from(root.querySelectorAll<HTMLInputElement>("[data-sample-fine-tune]"))
+      .find(input => input.dataset.sampleFineTune === focusedFineTune)?.focus({ preventScroll: true });
   } else if (focusedOffset !== undefined) {
     Array.from(root.querySelectorAll<HTMLSelectElement>("[data-sample-offset]"))
       .find(select => select.dataset.sampleOffset === focusedOffset)?.focus({ preventScroll: true });

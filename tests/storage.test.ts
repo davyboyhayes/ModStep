@@ -56,7 +56,7 @@ test("persists offsets in single-pattern grids and rejects invalid values", () =
   const grid: SavedGrid = { name: "Grid", tempo: 125, cells: [Array(64).fill(false)], stops: Array(64).fill(false),
     samples: [{ id: "x", name: "x", period: 214, playbackOffset: 7, source: buffer([Float32Array.of(0.25)]) }] };
   const raw = serializeGrid(grid);
-  expect(JSON.parse(raw).version).toBe(6);
+  expect(JSON.parse(raw).version).toBe(7);
   expect(deserializeGrid(raw, createBuffer).samples[0].playbackOffset).toBe(7);
   grid.samples[0].playbackOffset = -13;
   expect(() => serializeGrid(grid)).toThrow("Playback offsets");
@@ -146,10 +146,10 @@ test("round-trips named patterns, repeated order, selected pattern and song star
   b.pitches![0][3] = 12;
   b.stops[4] = true;
   const grid: SavedGrid = { name: "Song", tempo: 200, samples: [
-    { id: "sample", name: "sample", period: 214, playbackOffset: -3, source: buffer([Float32Array.of(0.25, -0.5)]) },
+    { id: "sample", name: "sample", period: 214, playbackOffset: -3, fineTune: -175, source: buffer([Float32Array.of(0.25, -0.5)]) },
   ], cells: b.cells, stops: b.stops, patterns: [a, b], order: ["a", "b", "a"], selectedPattern: "b", songStart: 2 };
   const serialized = serializeGrid(grid);
-  expect(JSON.parse(serialized).version).toBe(6);
+  expect(JSON.parse(serialized).version).toBe(7);
   const restored = deserializeGrid(serialized, createBuffer);
   expect(restored.patterns).toEqual(grid.patterns);
   expect(restored.order).toEqual(["a", "b", "a"]);
@@ -158,6 +158,18 @@ test("round-trips named patterns, repeated order, selected pattern and song star
   expect(restored.cells).toBe(restored.patterns![1].cells);
   expect(restored.stops).toBe(restored.patterns![1].stops);
   expect(restored.samples[0].playbackOffset).toBe(-3);
+  expect(restored.samples[0].fineTune).toBe(-175);
+  const version6 = JSON.parse(serialized);
+  version6.version = 6;
+  delete version6.samples[0].fineTune;
+  expect(deserializeGrid(JSON.stringify(version6), createBuffer).samples[0].fineTune).toBe(0);
+  expect(deserializeGrid(JSON.stringify(version6), createBuffer).samples[0].playbackOffset).toBe(-3);
+  for (const fineTune of [-1201, 1201, 1.5, null, "2", undefined]) {
+    const invalid = JSON.parse(serialized);
+    invalid.samples[0].fineTune = fineTune;
+    expect(() => deserializeGrid(JSON.stringify(invalid), createBuffer)).toThrow("invalid");
+  }
+  expect(() => serializeGrid({ ...grid, samples: [{ ...grid.samples[0], fineTune: 1201 }] })).toThrow("Fine tuning");
   const version5 = JSON.parse(serialized);
   version5.version = 5;
   delete version5.samples[0].playbackOffset;

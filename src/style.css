@@ -57,7 +57,7 @@ h1 { margin: 0; font-size: 23px; letter-spacing: -.035em; line-height: 1; }
 .sample-detail { margin-top: 2px; color: #60736c; font-size: 11px; }
 .sample-settings { grid-column: 1 / -1; }
 .sample-note { display: grid; gap: 4px; margin-top: 8px; color: #52665d; font-size: 11px; font-weight: 650; }
-.sample-note select { width: 100%; min-width: 0; min-height: 34px; padding: 5px; border: 1px solid #b5c5b9; border-radius: 6px; color: #23322f; background: #fff; font-size: 11px; }
+.sample-note select, .sample-note input { width: 100%; min-width: 0; min-height: 34px; padding: 5px; border: 1px solid #b5c5b9; border-radius: 6px; color: #23322f; background: #fff; font-size: 11px; }
 .audition-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .audition-button { min-height: 32px; padding: 5px 8px; font-size: 11px; }
 .icon-button { border: 0; background: transparent; color: #61736b; border-radius: 4px; width: 28px; height: 28px; font-size: 18px; }

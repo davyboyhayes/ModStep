@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PERIOD, MAX_SAMPLE_BYTES, playbackRate, quantizeAudio, quantizeForAudition } from "../src/audio";
+import { DEFAULT_PERIOD, MAX_SAMPLE_BYTES, playbackRate, quantizeAudio, quantizeForAudition, quantizedLength } from "../src/audio";
 
 function fakeAudio(channels: number[][], sampleRate: number): AudioBuffer {
   const arrays = channels.map((channel) => Float32Array.from(channel));
@@ -68,5 +68,23 @@ describe("audio conversion", () => {
     const audio = fakeAudio([Array.from({ length: 48000 }, (_, i) => Math.sin(i / 5))], 48000);
     let checks = 0;
     expect(await quantizeForAudition(audio, 214, () => ++checks > 1)).toBeNull();
+  });
+
+  it("bakes fine pitch into the same PCM used for audition, including duration and bank limits", async () => {
+    const audio = fakeAudio([Array.from({ length: 48000 }, (_, i) => Math.sin(2 * Math.PI * 440 * i / 48000))], 48000);
+    const zero = quantizeAudio(audio, 214);
+    for (const cents of [-1200, 0, 1200]) {
+      const pcm = quantizeAudio(audio, 214, Infinity, cents);
+      expect(pcm.length).toBe(quantizedLength(audio, 214, cents));
+      expect(pcm.length / zero.length).toBeCloseTo(2 ** (-cents / 1200), 3);
+      expect(await quantizeForAudition(audio, 214, () => false, cents)).toEqual(pcm);
+      const crossings = pcm.reduce((count, value, i) => count + (i > 0 && pcm[i - 1] <= 0 && value > 0 ? 1 : 0), 0);
+      expect(crossings).toBeGreaterThan(438);
+      expect(crossings).toBeLessThan(442);
+    }
+    const long = fakeAudio([Array(200000).fill(0.5)], 48000);
+    expect(() => quantizeAudio(long, 214, Infinity, -1200)).toThrow(/too long/);
+    expect(quantizeAudio(long, 214, 1000, -1200)).toHaveLength(1000);
+    expect(() => quantizedLength(audio, 214, 1201)).toThrow("Fine tuning");
   });
 });

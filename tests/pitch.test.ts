@@ -61,7 +61,7 @@ test.each([
 });
 
 test("sample-wide offsets are included when choosing a base and moving invalid notes", () => {
-  const samples: ImportedSample[] = [{ id: "a", name: "sample", period: 214, playbackOffset: 4, source: {} as AudioBuffer }];
+  const samples: ImportedSample[] = [{ id: "a", name: "sample", period: 214, playbackOffset: 4, fineTune: -37, source: {} as AudioBuffer }];
   const a = newPattern("a", "A", 1);
   const b = newPattern("b", "B", 1);
   a.cells[0][1] = b.cells[0][2] = true;
@@ -71,5 +71,6 @@ test("sample-wide offsets are included when choosing a base and moving invalid n
   const result = cloneForOutOfRangeNotes(samples, [a, b], 0, "clone", 285);
   expect(result.moved).toBe(2);
   expect(result.sample.playbackOffset).toBe(4);
+  expect(result.sample.fineTune).toBe(-37);
   expect(invalidPitchCount(samples, [a, b])).toBe(0);
 });

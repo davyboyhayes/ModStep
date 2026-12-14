@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 
 const harness = vi.hoisted(() => ({
-  jobs: [] as { period: number; resolve: (value: Int8Array | null) => void }[],
+  jobs: [] as { period: number; fineTune: number; resolve: (value: Int8Array | null) => void }[],
   saved: null as unknown,
   players: [] as { tempo: number; samples: Map<string, { period: number }>; setTempo: ReturnType<typeof vi.fn>;
     setSample: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[],
@@ -12,8 +12,8 @@ vi.mock("../src/audio", async importOriginal => {
   const original = await importOriginal<typeof import("../src/audio")>();
   return {
     ...original,
-    quantizeForAudition: (_source: AudioBuffer, period: number) => new Promise<Int8Array | null>(resolve => {
-      harness.jobs.push({ period, resolve });
+    quantizeForAudition: (_source: AudioBuffer, period: number, _cancelled: () => boolean, fineTune = 0) => new Promise<Int8Array | null>(resolve => {
+      harness.jobs.push({ period, fineTune, resolve });
     }),
     audioBufferFor: (_context: AudioContext, pcm: Int8Array) => ({ length: pcm.length }),
   };
@@ -83,7 +83,13 @@ test("keeps playback running and rejects stale note conversions during preparati
     select.value = period;
     select.dispatchEvent(new Event("change", { bubbles: true }));
   };
+  const changeFineTune = (value: string) => {
+    const input = document.querySelector<HTMLInputElement>('[data-sample-fine-tune="a"]')!;
+    input.value = value;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
   changeNote("428");
+  changeFineTune("-175");
   const tempo = document.querySelector<HTMLInputElement>("#tempo")!;
   tempo.value = "180";
   tempo.dispatchEvent(new Event("change", { bubbles: true }));
@@ -91,6 +97,7 @@ test("keeps playback running and rejects stale note conversions during preparati
   harness.jobs[1].resolve(Int8Array.of(2));
   await vi.waitFor(() => expect(harness.jobs).toHaveLength(3));
   expect(harness.jobs[2].period).toBe(428);
+  expect(harness.jobs[2].fineTune).toBe(-175);
   harness.jobs[2].resolve(Int8Array.of(3));
   await vi.waitFor(() => expect(harness.players).toHaveLength(1));
   const player = harness.players[0];
@@ -107,6 +114,17 @@ test("keeps playback running and rejects stale note conversions during preparati
   await Promise.resolve();
   expect(player.setSample).toHaveBeenCalledTimes(1);
   expect(player.setSample.mock.calls[0][1].period).toBe(214);
+  changeFineTune("100");
+  changeFineTune("-100");
+  expect(harness.jobs.slice(5).map(job => job.fineTune)).toEqual([100, -100]);
+  harness.jobs[6].resolve(Int8Array.of(6));
+  await vi.waitFor(() => expect(player.setSample).toHaveBeenCalledTimes(2));
+  harness.jobs[5].resolve(Int8Array.of(7));
+  await Promise.resolve();
+  expect(player.setSample).toHaveBeenCalledTimes(2);
+  changeFineTune("1201");
+  expect(document.querySelector(".alert")?.textContent).toContain("-1200 to +1200");
+  expect(harness.jobs).toHaveLength(7);
   const invalidTempo = document.querySelector<HTMLInputElement>("#tempo")!;
   invalidTempo.value = "0";
   invalidTempo.dispatchEvent(new Event("change", { bubbles: true }));

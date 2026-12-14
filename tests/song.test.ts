@@ -79,6 +79,49 @@ test("size estimation and preparation cover all patterns and reject invalid orde
   expect(() => compileSong(prepared, patterns, ["a", "missing"], 255)).toThrow("valid pattern");
 });
 
+test("fine-tuned samples produce matching size estimates and render at the adjusted pitch", async () => {
+  const rate = 48000;
+  const data = Float32Array.from({ length: rate }, (_, i) => 0.6 * Math.sin(2 * Math.PI * 440 * i / rate));
+  const source = { length: data.length, sampleRate: rate, duration: 1,
+    numberOfChannels: 1, getChannelData: () => data } as AudioBuffer;
+  const pattern = newPattern("a", "A", 1);
+  pattern.cells[0][0] = true;
+  pattern.stops[32] = true;
+  const run = async (fineTune: number) => {
+    const imported = [{ id: "a", name: "tone", period: 214, fineTune, source }];
+    const prepared = prepareSongSamples(imported, [pattern], ["a"], 125);
+    const mod = compileSong(prepared, [pattern], ["a"], 125);
+    expect(measureSong(imported, [pattern], ["a"], 125)).toBe(mod.bytes.length);
+    const { channelData } = await decode(mod.bytes, { sampleRate: 44100, channels: 1, duration: 0.45, interpolation: 1 });
+    const pcm = channelData[0];
+    let crossings = 0;
+    for (let i = 4410; i < 13230; i++) if (pcm[i] <= 0 && pcm[i + 1] > 0) crossings++;
+    return { length: prepared[0].pcm.length, crossings };
+  };
+  const normal = await run(0);
+  const high = await run(1200);
+  const low = await run(-1200);
+  expect(high.length / normal.length).toBeCloseTo(0.5, 3);
+  expect(low.length / normal.length).toBeCloseTo(2, 3);
+  expect(high.crossings / normal.crossings).toBeCloseTo(2, 1);
+  expect(low.crossings / normal.crossings).toBeCloseTo(0.5, 1);
+});
+
+test("fine-tuned sample lengths respect stops and the packed bank limit", () => {
+  const rate = 48000;
+  const data = new Float32Array(rate * 4).fill(0.5);
+  const source = { length: data.length, sampleRate: rate, duration: 4,
+    numberOfChannels: 1, getChannelData: () => data } as AudioBuffer;
+  const imported = [{ id: "a", name: "long", period: 214, fineTune: -1200, source }];
+  const pattern = newPattern("a", "A", 1);
+  pattern.cells[0][0] = true;
+  expect(() => measureSong(imported, [pattern], ["a"], 125)).toThrow("bank limit");
+  pattern.stops[2] = true;
+  const prepared = prepareSongSamples(imported, [pattern], ["a"], 125);
+  expect(prepared[0].pcm.length).toBeLessThan(5000);
+  expect(measureSong(imported, [pattern], ["a"], 125)).toBe(compileSong(prepared, [pattern], ["a"], 125).bytes.length);
+});
+
 test("exports unreferenced patterns and prepares their samples without changing song order", async () => {
   const a = newPattern("a", "in song", 2);
   const b = newPattern("b", "not in song", 2);

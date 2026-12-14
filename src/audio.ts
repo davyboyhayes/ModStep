@@ -18,17 +18,26 @@ export function playbackRate(period: number): number {
   return PAL_CLOCK / period;
 }
 
-export function quantizedLength(buffer: AudioBuffer, period = DEFAULT_PERIOD): number {
-  const rate = playbackRate(period);
+export function validFineTune(cents: number): boolean {
+  return Number.isInteger(cents) && cents >= -1200 && cents <= 1200;
+}
+
+export function fineTuneRatio(cents: number): number {
+  if (!validFineTune(cents)) throw new Error("Fine tuning must be a whole number from -1200 to +1200 cents.");
+  return 2 ** (cents / 1200);
+}
+
+export function quantizedLength(buffer: AudioBuffer, period = DEFAULT_PERIOD, fineTune = 0): number {
+  const rate = playbackRate(period) / fineTuneRatio(fineTune);
   const length = Math.max(1, Math.round(buffer.duration * rate));
   if (!buffer.numberOfChannels || !buffer.length) throw new Error("This audio file contains no samples.");
   if (!Number.isSafeInteger(length)) throw new Error("This audio file has an invalid duration.");
   return length;
 }
 
-function createQuantizer(buffer: AudioBuffer, period: number, maxLength: number, enforceModLimit: boolean) {
-  const rate = playbackRate(period);
-  const length = Math.min(quantizedLength(buffer, period), maxLength);
+function createQuantizer(buffer: AudioBuffer, period: number, maxLength: number, enforceModLimit: boolean, fineTune: number) {
+  const rate = playbackRate(period) / fineTuneRatio(fineTune);
+  const length = Math.min(quantizedLength(buffer, period, fineTune), maxLength);
   if (!Number.isSafeInteger(length) || length < 1 || (enforceModLimit && length > MAX_SAMPLE_BYTES)) {
     throw new Error(`This sample is too long at ${noteName(period)}. Trim it to under ${(MAX_SAMPLE_BYTES / rate).toFixed(2)} seconds or choose a lower note.`);
   }
@@ -70,16 +79,16 @@ function createQuantizer(buffer: AudioBuffer, period: number, maxLength: number,
   return { output, write };
 }
 
-export function quantizeAudio(buffer: AudioBuffer, period = DEFAULT_PERIOD, maxLength = Infinity): Int8Array {
-  const quantizer = createQuantizer(buffer, period, maxLength, true);
+export function quantizeAudio(buffer: AudioBuffer, period = DEFAULT_PERIOD, maxLength = Infinity, fineTune = 0): Int8Array {
+  const quantizer = createQuantizer(buffer, period, maxLength, true, fineTune);
   quantizer.write(0, quantizer.output.length);
   return quantizer.output;
 }
 
 export async function quantizeForAudition(
-  buffer: AudioBuffer, period: number, cancelled: () => boolean,
+  buffer: AudioBuffer, period: number, cancelled: () => boolean, fineTune = 0,
 ): Promise<Int8Array | null> {
-  const quantizer = createQuantizer(buffer, period, Infinity, false);
+  const quantizer = createQuantizer(buffer, period, Infinity, false, fineTune);
   const chunkSize = 4096;
   for (let start = 0; start < quantizer.output.length; start += chunkSize) {
     if (cancelled()) return null;

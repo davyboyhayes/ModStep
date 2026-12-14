@@ -3,6 +3,7 @@ import { DEFAULT_GRID_NAME } from "./grid-name";
 import type { ImportedSample } from "./view";
 import type { Pattern } from "./song";
 import { validOffset } from "./pitch";
+import { validFineTune } from "./audio";
 
 export const GRID_STORAGE_KEY = "modstep.grid.v1";
 
@@ -64,14 +65,15 @@ export function serializeGrid(grid: SavedGrid): string {
     throw new Error("The stop row must contain 64 positions.");
   }
   if (grid.patterns === undefined && grid.order === undefined && grid.selectedPattern === undefined &&
-      grid.samples.some(sample => (sample.playbackOffset ?? 0) !== 0)) {
+      grid.samples.some(sample => (sample.playbackOffset ?? 0) !== 0 || (sample.fineTune ?? 0) !== 0)) {
     const pattern: Pattern = { id: "pattern-1", name: "Pattern 1", cells: grid.cells, stops: grid.stops };
     return serializeGrid({ ...grid, patterns: [pattern], order: [pattern.id], selectedPattern: pattern.id });
   }
-  const samples = grid.samples.map(({ id, name, period, playbackOffset, source }) => {
+  const samples = grid.samples.map(({ id, name, period, playbackOffset, fineTune, source }) => {
     if (!validOffset(playbackOffset ?? 0)) throw new Error("Playback offsets must be whole numbers from -12 to +12.");
+    if (!validFineTune(fineTune ?? 0)) throw new Error("Fine tuning must be a whole number from -1200 to +1200 cents.");
     return {
-      id, name, period, playbackOffset: playbackOffset ?? 0, sampleRate: source.sampleRate, length: source.length,
+      id, name, period, playbackOffset: playbackOffset ?? 0, fineTune: fineTune ?? 0, sampleRate: source.sampleRate, length: source.length,
       channels: Array.from({ length: source.numberOfChannels }, (_, i) => encodeAudio(source.getChannelData(i))),
     };
   });
@@ -88,7 +90,7 @@ export function serializeGrid(grid: SavedGrid): string {
       throw new Error("The song start position is invalid.");
     }
     const selected = patterns.find(pattern => pattern.id === grid.selectedPattern)!;
-    return JSON.stringify({ version: 6, name: grid.name, tempo: grid.tempo, cells: selected.cells,
+    return JSON.stringify({ version: 7, name: grid.name, tempo: grid.tempo, cells: selected.cells,
       stops: selected.stops, patterns, order: grid.order, selectedPattern: grid.selectedPattern,
       songStart: grid.songStart ?? 0, samples });
   }
@@ -101,16 +103,16 @@ export function deserializeGrid(
     (channels, length, sampleRate) => new AudioBuffer({ numberOfChannels: channels, length, sampleRate }),
 ): SavedGrid {
   const data: unknown = JSON.parse(raw);
-  if (!record(data) || (data.version !== 1 && data.version !== 2 && data.version !== 3 && data.version !== 4 && data.version !== 5 && data.version !== 6) ||
+  if (!record(data) || (data.version !== 1 && data.version !== 2 && data.version !== 3 && data.version !== 4 && data.version !== 5 && data.version !== 6 && data.version !== 7) ||
       (data.name !== undefined && typeof data.name !== "string") || typeof data.tempo !== "number" ||
       !Number.isInteger(data.tempo) || data.tempo < 32 || data.tempo > 255 ||
       !Array.isArray(data.samples) || !Array.isArray(data.cells) ||
       data.cells.length !== data.samples.length ||
       data.cells.some(row => !Array.isArray(row) || row.length !== 64 ||
         row.some(cell => typeof cell !== "boolean")) ||
-      ((data.version === 3 || data.version === 4 || data.version === 5 || data.version === 6) && (!Array.isArray(data.stops) || data.stops.length !== 64 ||
+      ((data.version === 3 || data.version === 4 || data.version === 5 || data.version === 6 || data.version === 7) && (!Array.isArray(data.stops) || data.stops.length !== 64 ||
         data.stops.some(stop => typeof stop !== "boolean"))) ||
-      ((data.version === 4 || data.version === 5 || data.version === 6) && (!validArrangement(data.patterns, data.order, data.selectedPattern, data.samples.length, data.version === 5 || data.version === 6) ||
+      ((data.version === 4 || data.version === 5 || data.version === 6 || data.version === 7) && (!validArrangement(data.patterns, data.order, data.selectedPattern, data.samples.length, data.version === 5 || data.version === 6 || data.version === 7) ||
         (data.songStart !== undefined && (typeof data.songStart !== "number" || !Number.isInteger(data.songStart) ||
           data.songStart < 0 || data.songStart >= (data.order as unknown[]).length))))) {
     throw new Error("The saved grid is invalid or from an unsupported version.");
@@ -120,7 +122,8 @@ export function deserializeGrid(
     if (!record(item) || typeof item.id !== "string" || !item.id || ids.has(item.id) ||
         typeof item.name !== "string" || typeof item.period !== "number" ||
         !PROTRACKER_PERIODS.some(period => period === item.period) ||
-        (data.version === 6 && (typeof item.playbackOffset !== "number" || !validOffset(item.playbackOffset))) ||
+        ((data.version === 6 || data.version === 7) && (typeof item.playbackOffset !== "number" || !validOffset(item.playbackOffset))) ||
+        (data.version === 7 && (typeof item.fineTune !== "number" || !validFineTune(item.fineTune))) ||
         typeof item.sampleRate !== "number" || !Number.isFinite(item.sampleRate) || item.sampleRate <= 0 ||
         typeof item.length !== "number" || !Number.isSafeInteger(item.length) || item.length <= 0 ||
         !Array.isArray(item.channels) || item.channels.length === 0 ||
@@ -147,11 +150,12 @@ export function deserializeGrid(
     const source = createBuffer(channels.length, length, item.sampleRate);
     channels.forEach((values, i) => source.copyToChannel(values, i));
     return { id: item.id, name: item.name, period: item.period,
-      playbackOffset: data.version === 6 ? item.playbackOffset as number : 0, source };
+      playbackOffset: data.version === 6 || data.version === 7 ? item.playbackOffset as number : 0,
+      fineTune: data.version === 7 ? item.fineTune as number : 0, source };
   });
-  if (data.version === 4 || data.version === 5 || data.version === 6) {
+  if (data.version === 4 || data.version === 5 || data.version === 6 || data.version === 7) {
     const patterns = (data.patterns as Pattern[]).map(pattern => ({ ...pattern,
-      pitches: data.version === 5 || data.version === 6 ? pattern.pitches : pattern.cells.map(() => Array<number>(64).fill(0)) }));
+      pitches: data.version === 5 || data.version === 6 || data.version === 7 ? pattern.pitches : pattern.cells.map(() => Array<number>(64).fill(0)) }));
     const selected = patterns.find(pattern => pattern.id === data.selectedPattern)!;
     return { name: data.name ?? DEFAULT_GRID_NAME, samples, cells: selected.cells, stops: selected.stops,
       tempo: data.tempo, patterns, order: data.order as string[], selectedPattern: data.selectedPattern as string,

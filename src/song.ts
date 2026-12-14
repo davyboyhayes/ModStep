@@ -165,8 +165,8 @@ function retainedLength(sample: LengthSample, span: number, fadeBytes: number): 
 }
 
 function lengthsFor(samples: readonly ImportedSample[]): LengthSample[] {
-  return samples.map(({ id, name, period, playbackOffset, source }) => {
-    try { return { id, period, playbackOffset, length: quantizedLength(source, period) }; }
+  return samples.map(({ id, name, period, playbackOffset, fineTune, source }) => {
+    try { return { id, period, playbackOffset, length: quantizedLength(source, period, fineTune) }; }
     catch (error) { throw new Error(`${name}: ${error instanceof Error ? error.message : String(error)}`); }
   });
 }
@@ -174,10 +174,10 @@ function lengthsFor(samples: readonly ImportedSample[]): LengthSample[] {
 export function prepareSongSamples(samples: ImportedSample[], patterns: Pattern[], order: string[], tempo: number): Sample[] {
   const lengths = lengthsFor(samples);
   const { spans, fadeBytes } = planSong(lengths, patterns, order, tempo);
-  return samples.map(({ id, name, period, playbackOffset, source }, index) => {
+  return samples.map(({ id, name, period, playbackOffset, fineTune, source }, index) => {
     const length = retainedLength(lengths[index], spans[index], fadeBytes[index]);
     if (length > MAX_SAMPLE_BYTES) throw new Error(`${name}: audible sample exceeds the ProTracker bank limit. Choose a lower note or add an earlier trigger.`);
-    return { id, name, period, playbackOffset, pcm: quantizeAudio(source, period, length) };
+    return { id, name, period, playbackOffset, pcm: quantizeAudio(source, period, length, fineTune) };
   });
 }
 

@@ -1,5 +1,5 @@
 import "./style.css";
-import { audioBufferFor, BUFFER_RATE, DEFAULT_PERIOD, quantizeForAudition } from "./audio";
+import { audioBufferFor, BUFFER_RATE, DEFAULT_PERIOD, quantizeForAudition, validFineTune } from "./audio";
 import { PROTRACKER_PERIODS } from "./mod";
 import { compileSong, ensurePitches, invalidPitchCount, measureSong, newPattern, pitchAt, prepareSongSamples, samplePitchInvalid, type Pattern } from "./song";
 import { adjustedBasePeriod, pitchRate, validOffset } from "./pitch";
@@ -147,15 +147,19 @@ async function play(mode: "pattern" | "song"): Promise<void> {
     if (ownGeneration !== generation) return;
     if (audio.state !== "running") throw new Error("Audio is not running. Enable audio in your browser and try Play again.");
     if (!state.samples.length) throw new Error("Import at least one audio sample first.");
-    const buffers = new Map<string, { buffer: AudioBuffer; period: number }>();
+    const buffers = new Map<string, { buffer: AudioBuffer; period: number; fineTune: number }>();
     for (;;) {
-      const sample = state.samples.find(item => buffers.get(item.id)?.period !== item.period);
+      const sample = state.samples.find(item => buffers.get(item.id)?.period !== item.period ||
+        buffers.get(item.id)?.fineTune !== (item.fineTune ?? 0));
       if (!sample) break;
       const period = sample.period;
+      const fineTune = sample.fineTune ?? 0;
       const pcm = await quantizeForAudition(sample.source, period,
-        () => ownGeneration !== generation || sample.period !== period);
+        () => ownGeneration !== generation || sample.period !== period || (sample.fineTune ?? 0) !== fineTune, fineTune);
       if (ownGeneration !== generation) return;
-      if (pcm && sample.period === period) buffers.set(sample.id, { buffer: audioBufferFor(audio, pcm), period });
+      if (pcm && sample.period === period && (sample.fineTune ?? 0) === fineTune) {
+        buffers.set(sample.id, { buffer: audioBufferFor(audio, pcm), period, fineTune });
+      }
     }
     const songOrder = [...state.order];
     const start = state.songStart;
@@ -208,18 +212,19 @@ async function updateLiveSample(sample: ImportedSample, player: LivePreview): Pr
   noteVersions.set(sample.id, version);
   pendingNotes.add(sample.id);
   const period = sample.period;
+  const fineTune = sample.fineTune ?? 0;
   const cancelled = () => ownGeneration !== generation || livePreview !== player ||
     noteVersions.get(sample.id) !== version;
   state.status = "Updating sample preview…";
   redraw();
   try {
     const audio = getContext();
-    const pcm = await quantizeForAudition(sample.source, period, cancelled);
+    const pcm = await quantizeForAudition(sample.source, period, cancelled, fineTune);
     if (!pcm || cancelled()) return;
     player.setSample(sample.id, { buffer: audioBufferFor(audio, pcm), period });
   } catch (error) {
     if (cancelled()) return;
-    state.error = `Could not update ${sample.name} in the preview: ${errorText(error)}. The previous note remains until you change it again or restart playback.`;
+    state.error = `Could not update ${sample.name} in the preview: ${errorText(error)}. The previous sample settings remain until you change them again or restart playback.`;
   } finally {
     if (!cancelled()) {
       pendingNotes.delete(sample.id);
@@ -250,7 +255,7 @@ async function audition(sample: ImportedSample, mode: "original" | "resampled"):
     let buffer = sample.source;
     let rate = 1;
     if (mode === "resampled") {
-      const pcm = await quantizeForAudition(sample.source, sample.period, () => ownGeneration !== generation);
+      const pcm = await quantizeForAudition(sample.source, sample.period, () => ownGeneration !== generation, sample.fineTune ?? 0);
       if (!pcm || ownGeneration !== generation) return;
       buffer = audioBufferFor(audio, pcm);
       rate = pitchRate(sample.period, sample.playbackOffset ?? 0) / BUFFER_RATE;
@@ -712,6 +717,17 @@ app.addEventListener("change", (event) => {
     } else {
       lastValidTempo = state.tempo;
       livePreview?.setTempo(state.tempo);
+    }
+    redraw();
+  } else if (target instanceof HTMLInputElement && target.dataset.sampleFineTune !== undefined) {
+    const sample = state.samples.find(item => item.id === target.dataset.sampleFineTune);
+    const fineTune = target.valueAsNumber;
+    if (!sample || !validFineTune(fineTune)) {
+      state.error = "Fine tuning must be a whole number from -1200 to +1200 cents.";
+    } else {
+      changed(true);
+      sample.fineTune = fineTune;
+      if (livePreview) void updateLiveSample(sample, livePreview);
     }
     redraw();
   } else if (target instanceof HTMLSelectElement && target.dataset.sampleOffset !== undefined) {
